@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ESP32 GPS + 電壓電流監控</title>
+
+  <link rel="stylesheet"
+        href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        crossorigin=""/>
+
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans TC", Arial;
+      background: #020617;
+    }
+    #app {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      height: 100%;
+    }
+    header {
+      padding: 12px 16px;
+      background: #0b1220;
+      color: #e9eefc;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+      z-index: 500;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 18px;
+    }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-top: 6px;
+      font-size: 13px;
+    }
+    .pill {
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: #121a2b;
+      color: #9fb0d7;
+      font-size: 12px;
+    }
+    .dim {
+      opacity: 0.8;
+      font-size: 12px;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* ====== 資訊卡 ====== */
+    .card {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      background: rgba(0,0,0,0.82);
+      padding: 14px 16px;
+      border-radius: 16px;
+      color: #ffffff;
+      font-size: 14px;
+      max-width: 280px;
+      line-height: 1.5;
+      backdrop-filter: blur(6px);
+      box-shadow: 0 10px 30px rgba(0,0,0,.35);
+      z-index: 600;
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 6px;
+    }
+    .card-title {
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .card-toggle-btn {
+      border: none;
+      background: #111827;
+      color: #e5e7eb;
+      border-radius: 999px;
+      font-size: 11px;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+    .card-toggle-btn:hover {
+      background: #1f2937;
+    }
+    .card-body {
+      margin-top: 4px;
+    }
+    .card-row {
+      margin-bottom: 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+    }
+    .card-label {
+      color: #a6b3ff;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .value-text {
+      text-align: right;
+    }
+    .value-big {
+      font-size: 22px;
+      font-weight: 800;
+      color: #00ffd0;   /* 預設亮綠 */
+    }
+    .value-big.danger {
+      color: #ff4b5c;   /* 危險紅 */
+    }
+    .value-big.warn {
+      color: #ffb454;   /* 警告橘 */
+    }
+    .value-medium {
+      font-size: 15px;
+      font-weight: 600;
+      color: #ffd369;   /* 時間黃 */
+    }
+    .sub-text {
+      font-size: 12px;
+      color: #9ca3af;
+    }
+
+    hr.card-sep {
+      border: 0;
+      border-top: 1px solid #4b5563;
+      margin: 6px 0 8px;
+    }
+
+    /* ====== 電池圖示 ====== */
+    .battery-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+    .battery-label {
+      color: #a6b3ff;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .battery-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .battery-shell {
+      width: 60px;
+      height: 20px;
+      border-radius: 4px;
+      border: 2px solid #9ca3af;
+      position: relative;
+      box-sizing: border-box;
+    }
+    .battery-shell::after {
+      content: '';
+      position: absolute;
+      right: -6px;
+      top: 4px;
+      width: 4px;
+      height: 8px;
+      border-radius: 2px;
+      background: #9ca3af;
+    }
+    .battery-fill {
+      height: 100%;
+      border-radius: 2px;
+      background: #22c55e;
+      width: 0%;
+      transition: width 0.3s ease, background 0.3s ease;
+    }
+    .battery-fill.low {
+      background: #ef4444;
+    }
+    .battery-fill.mid {
+      background: #f59e0b;
+    }
+    .battery-percent {
+      font-size: 13px;
+      color: #e5e7eb;
+      min-width: 42px;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>ESP32 GPS + 電壓電流監控</h1>
+      <div class="bar">
+        <span class="dim">Device: <strong id="device-label">esp32</strong></span>
+        <span class="dim">
+          Endpoint ID:
+          <strong>AKfycbzJC6B1XQwPnGREMvWk6fYbwyz-PvmR3km70hu1xO3UyVswPEgeLKmGGXvMxqUCX9Tf</strong>
+        </span>
+        <span class="pill" id="status">init…</span>
+      </div>
+    </header>
+    <div id="map"></div>
+  </div>
+
+  <!-- 資訊卡（可收合） -->
+  <div class="card" id="info">
+    <div class="card-header">
+      <div class="card-title">等待資料...</div>
+      <button class="card-toggle-btn" id="toggle-card-btn">收合</button>
+    </div>
+    <div class="card-body" id="card-body">
+      <div class="card-row">
+        <span class="card-label">Device</span>
+        <span id="info-device" class="value-text">-</span>
+      </div>
+
+      <div class="card-row">
+        <span class="card-label">時間</span>
+        <span id="info-time" class="value-text value-medium">-</span>
+      </div>
+
+      <div class="card-row">
+        <span class="card-label">Lat</span>
+        <span id="info-lat" class="value-text">-</span>
+      </div>
+
+      <div class="card-row">
+        <span class="card-label">Lon</span>
+        <span id="info-lon" class="value-text">-</span>
+      </div>
+
+      <hr class="card-sep">
+
+      <div class="battery-row">
+        <span class="battery-label">電池電量</span>
+        <div class="battery-wrap">
+          <div class="battery-shell">
+            <div class="battery-fill" id="battery-fill"></div>
+          </div>
+          <span class="battery-percent" id="battery-percent">-</span>
+        </div>
+      </div>
+
+      <div class="card-row">
+        <span class="card-label">電壓</span>
+        <span class="value-text">
+          <span id="info-volt" class="value-big">-</span>
+          <span class="sub-text">V</span>
+        </span>
+      </div>
+
+      <div class="card-row">
+        <span class="card-label">電流</span>
+        <span class="value-text">
+          <span id="info-curr" class="value-big">-</span>
+          <span class="sub-text">A</span>
+        </span>
+      </div>
+
+      <div class="sub-text" style="margin-top:4px; text-align:right;">
+        V&lt;10.5V → 紅色 · I&gt;5A → 橘色
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script>
+    // ====== 固定使用你的 exec + device id ======
+    const BASE_URL  = "https://script.google.com/macros/s/AKfycbzJC6B1XQwPnGREMvWk6fYbwyz-PvmR3km70hu1xO3UyVswPEgeLKmGGXvMxqUCX9Tf/exec";
+    const DEVICE_ID = "esp32";
+
+    // ========== Leaflet 地圖初始化 ==========
+    const map = L.map('map');
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    // 初始視角：台灣
+    map.setView([23.973875, 120.982024], 7);
+
+    let marker   = null;
+    let polyline = L.polyline([], { weight: 4 }).addTo(map);
+    let firstFit = false;
+
+    // ========== DOM 元件 ==========
+    const statusEl     = document.getElementById('status');
+    const infoCard     = document.getElementById('info');
+    const infoTitleEl  = infoCard.querySelector('.card-title');
+    const cardBodyEl   = document.getElementById('card-body');
+    const toggleBtn    = document.getElementById('toggle-card-btn');
+
+    const infoDevice   = document.getElementById('info-device');
+    const infoTime     = document.getElementById('info-time');
+    const infoLat      = document.getElementById('info-lat');
+    const infoLon      = document.getElementById('info-lon');
+    const infoVolt     = document.getElementById('info-volt');
+    const infoCurr     = document.getElementById('info-curr');
+    const batteryFill  = document.getElementById('battery-fill');
+    const batteryPctEl = document.getElementById('battery-percent');
+
+    let cardCollapsed = false;
+
+    // 卡片收合 / 展開
+    toggleBtn.addEventListener('click', () => {
+      cardCollapsed = !cardCollapsed;
+      if (cardCollapsed) {
+        cardBodyEl.style.display = 'none';
+        toggleBtn.textContent = '展開';
+      } else {
+        cardBodyEl.style.display = 'block';
+        toggleBtn.textContent = '收合';
+      }
+    });
+
+    // 根據電壓估算大概電池百分比 (10V~14V 映射成 0%~100%)
+    function estimateBatteryPercent(voltage) {
+      const minV = 10.0;
+      const maxV = 14.0;
+      let pct = ((voltage - minV) / (maxV - minV)) * 100;
+      if (pct < 0) pct = 0;
+      if (pct > 100) pct = 100;
+      return pct;
+    }
+
+    async function fetchLatest() {
+      const url = new URL(BASE_URL);
+      url.searchParams.set('mode', 'latest');
+      url.searchParams.set('device', DEVICE_ID);
+
+      statusEl.textContent = 'fetching…';
+
+      try {
+        const res = await fetch(url.toString(), { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'unknown error');
+
+        const latest = data.latest;
+        const latNum  = Number(latest.lat);
+        const lonNum  = Number(latest.lon);
+        const voltNum = Number(latest.volt);
+        const currNum = Number(latest.curr);
+        const dev     = latest.device || DEVICE_ID;
+        const tsRaw   = latest.timestamp;
+
+        if (Number.isNaN(latNum) || Number.isNaN(lonNum)) {
+          throw new Error('invalid lat/lon');
+        }
+
+        // 時間處理
+        let timeStr = '';
+        try {
+          const ts = new Date(tsRaw);
+          timeStr = isNaN(ts.getTime()) ? String(tsRaw) : ts.toLocaleString();
+        } catch (_) {
+          timeStr = String(tsRaw);
+        }
+
+        const pos = [latNum, lonNum];
+
+        // 更新 marker + polyline
+        if (!marker) {
+          marker = L.marker(pos).addTo(map);
+        } else {
+          marker.setLatLng(pos);
+        }
+        polyline.addLatLng(pos);
+
+        if (!firstFit) {
+          map.setView(pos, 16);
+          firstFit = true;
+        } else {
+          map.panTo(pos);
+        }
+
+        // Tooltip on marker（顯示 V / I）
+        if (!Number.isNaN(voltNum) && !Number.isNaN(currNum)) {
+          const tooltipText = `V: ${voltNum.toFixed(2)} V\nI: ${currNum.toFixed(3)} A`;
+          marker.bindTooltip(tooltipText, {
+            permanent: false,
+            direction: 'top',
+            offset: [0, -10]
+          });
+        }
+
+        // Popup 詳細資訊
+        marker.bindPopup(
+          `Device: ${dev}<br>` +
+          `Time: ${timeStr}<br>` +
+          `Lat: ${latNum}<br>` +
+          `Lon: ${lonNum}<br>` +
+          `V: ${Number.isNaN(voltNum) ? '-' : voltNum.toFixed(2)} V<br>` +
+          `I: ${Number.isNaN(currNum) ? '-' : currNum.toFixed(3)} A`
+        );
+
+        // 更新卡片文字
+        infoTitleEl.textContent = '最新資料';
+        infoDevice.textContent  = dev;
+        infoTime.textContent    = timeStr;
+        infoLat.textContent     = latNum.toFixed(6);
+        infoLon.textContent     = lonNum.toFixed(6);
+
+        // 電壓顯示 + 顏色警示
+        if (!Number.isNaN(voltNum)) {
+          infoVolt.textContent = voltNum.toFixed(2);
+          infoVolt.classList.remove('danger', 'warn');
+          if (voltNum < 10.5) {
+            infoVolt.classList.add('danger');
+          }
+        } else {
+          infoVolt.textContent = '-';
+          infoVolt.classList.remove('danger', 'warn');
+        }
+
+        // 電流顯示 + 顏色警示
+        if (!Number.isNaN(currNum)) {
+          infoCurr.textContent = currNum.toFixed(3);
+          infoCurr.classList.remove('danger', 'warn');
+          if (currNum > 5.0) {
+            infoCurr.classList.add('warn');
+          }
+        } else {
+          infoCurr.textContent = '-';
+          infoCurr.classList.remove('danger', 'warn');
+        }
+
+        // 電池圖示更新（用電壓估電量）
+        if (!Number.isNaN(voltNum)) {
+          const pct = estimateBatteryPercent(voltNum);
+          batteryFill.style.width = pct.toFixed(0) + '%';
+          batteryFill.classList.remove('low', 'mid');
+
+          if (pct < 20) {
+            batteryFill.classList.add('low');
+          } else if (pct < 60) {
+            batteryFill.classList.add('mid');
+          }
+
+          batteryPctEl.textContent = pct.toFixed(0) + '%';
+        } else {
+          batteryFill.style.width = '0%';
+          batteryFill.classList.remove('low', 'mid');
+          batteryPctEl.textContent = '-';
+        }
+
+        statusEl.textContent = 'live ✅';
+      } catch (e) {
+        statusEl.textContent = 'error';
+        infoTitleEl.textContent = '讀取失敗';
+        infoTime.textContent    = '錯誤：' + e.message;
+      }
+    }
+
+    // 一開始讀一次，之後每 5 秒更新
+    fetchLatest();
+    setInterval(fetchLatest, 5000);
+  </script>
+</body>
+</html>
